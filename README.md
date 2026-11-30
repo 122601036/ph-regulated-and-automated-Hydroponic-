@@ -79,9 +79,9 @@ To prevent concentrated Part A and Part B nutrients from reacting directly in th
 2. **Calibrate the pH Probe:**
    Submerge the probe in a **pH 7.0 buffer solution**, read the voltage on the Serial Monitor, and update the calibration constants in `hydroponics_controller.ino`:
    ```cpp
-   float neutralVoltage = 2.50;   // Measured voltage in pH 7.0 buffer
-   float phSlope = 5.70;          // Probe sensitivity (~5.7 pH/V)
-   float phOffset = 0.00;         // Fine-tuning offset
+   float neutralVoltage = 1.7429;   // Measured voltage in pH 7.0 buffer
+   float phSlope = 3.6842;          // Probe sensitivity (~3.6842 pH/V)
+   float phOffset = 0.5789;         // Fine-tuning offset
    ```
 3. **Calibrate Turbidity Baseline:**
    Measure sensor voltage in clean reservoir water and update `clearWaterVoltage` (`1.30V` default) if needed.
