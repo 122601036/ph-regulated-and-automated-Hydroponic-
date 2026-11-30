@@ -4,41 +4,41 @@
 // 1. PINS
 // ==========================================
 // LCD Pins: RS=7, E=8, D4=5, D5=4, D6=3, D7=2
-LiquidCrystal lcd(7, 8, 5, 4, 3, 2);
+LiquidCrystal lcd(7, 6, 5, 4, 3, 2);
 
 const int phPin = A0;          // pH sensor Po pin
-const int turbidityPin = A1;   // Turbidity sensor Ao pin (display only, controls nothing)
+const int turbidityPin = A1;   // Turbidity sensor Ao pin (display/warning only)
 
-const int phDownPin = 13;      // pH Down valve (opens when pH > 8.0)
-const int phUpPin = 12;        // pH Up valve   (opens when pH < 6.0)
-const int valveAPin = 10;      // Fluid valve on pin 10 (first valve)
-const int valveBPin = 11;      // Fluid valve on pin 11 (second valve)
+const int phDownPin = 13;      // V1: pH Down valve (opens when pH > 8.0)
+const int phUpPin = 12;        // V2: pH Up valve   (opens when pH < 6.0)
+const int valveAPin = 10;      // V3: Nutrient Part A valve
+const int valveBPin = 11;      // V4: Nutrient Part B valve
 
 // ==========================================
 // 2. CALIBRATION
 // ==========================================
 // pH (inverted module: higher voltage = lower pH)
-float neutralVoltage = 2.50;   // Voltage measured in pH 7.0 solution
-float phSlope = 5.70;          // ~5.7 pH units per Volt
-float phOffset = 0.00;         // Fine-tuning offset
+float neutralVoltage = 1.7429;   // Voltage measured in pH 7.0 solution (Kinley water)
+float phSlope = 3.6842;          // pH units per Volt (adjust to 3.6842 if using Section 2.2.1 raw probe values)
+float phOffset = 0.5789;         // Fine-tuning offset
 
-// Turbidity (inverted output: 1.30 V in clear water, rises when cloudy)
-const float clearWaterVoltage = 1.30;
-const float turbidCeilingVoltage = 3.50;
+// Turbidity (Section 2.1 & 2.4: ~4.20 V in clear water, voltage FALLS when cloudy)
+// IMPORTANT: Check the voltage printed on Serial Monitor in clean water and update 4.20 if needed
+const float clearWaterVoltage = 4.20;      // Voltage in clear water -> 0.0 NTU
+const float turbidCeilingVoltage = 2.50;   // Voltage in heavy cloudy sample (5 drops milk) -> 10.0 NTU
 
-// Water quality limits from the turbidity reading (display only, no valve uses it)
-// Source: BIS IS 10500:2012 drinking water: acceptable limit 1 NTU, permissible limit 5 NTU
-const float GOOD_MAX_NTU = 1.0;   // 0 to 1 NTU   -> GOOD
-const float FAIR_MAX_NTU = 5.0;   // 1 to 5 NTU   -> FAIR ; above 5 NTU -> BAD
+// Water quality limits (Table 2.2.3 of report)
+const float GOOD_MAX_NTU = 1.0;   // < 1.0 NTU        -> "OK"
+const float FAIR_MAX_NTU = 5.0;   // 1.0 to < 5.0 NTU -> "cloudy water" ; >= 5.0 NTU -> "check water"
 
 // ==========================================
 // 3. VALVE TIMING (milliseconds)
-// Pin 10 valve ON 5 s -> both OFF 1 min -> Pin 11 valve ON 5 s -> both OFF 30 s -> repeat
+// Demo cycle: V3 ON 5s -> wait 1 min -> V4 ON 5s -> wait 30s -> repeat
 // ==========================================
-const unsigned long VALVE_A_ON = 5000;    // 5 seconds
-const unsigned long OFF_GAP_1  = 60000;   // 1 minute, both OFF
-const unsigned long VALVE_B_ON = 5000;    // 5 seconds
-const unsigned long OFF_GAP_2  = 30000;   // 30 seconds, both OFF
+const unsigned long VALVE_A_ON = 5000;    // 5 seconds (CTQ G6)
+const unsigned long OFF_GAP_1  = 0;   // 1 minute, both OFF
+const unsigned long VALVE_B_ON = 5000;    // 5 seconds (CTQ G6)
+const unsigned long OFF_GAP_2  = 0;   // 30 seconds, both OFF
 const unsigned long CYCLE = VALVE_A_ON + OFF_GAP_1 + VALVE_B_ON + OFF_GAP_2;
 
 // Valve B window inside the cycle
@@ -74,18 +74,19 @@ void setup() {
 }
 
 // ==========================================
-// 5. SENSOR READING FUNCTIONS
+// 5. SENSOR READING FUNCTIONS (N = 10 samples, Section 2.5)
 // ==========================================
 float readPhValue() {
-  analogRead(phPin);                       // flush ADC multiplexer
+  analogRead(phPin);                       // discard first conversion after channel switch
   delay(2);
 
   int samples[10];
   for (int i = 0; i < 10; i++) {
     samples[i] = analogRead(phPin);
-    delay(5);
+    delay(10);                             // ~10 ms apart per Section 2.5
   }
 
+  // Sort samples to reject outliers
   for (int i = 0; i < 9; i++) {
     for (int j = i + 1; j < 10; j++) {
       if (samples[i] > samples[j]) {
@@ -96,27 +97,29 @@ float readPhValue() {
     }
   }
 
+  // Average middle 6 readings
   unsigned long avgADC = 0;
   for (int i = 2; i < 8; i++) {
     avgADC += samples[i];
   }
 
-  float voltage = (float)avgADC * 5.0 / 1024.0 / 6.0;
+  float voltage = ((float)avgADC / 6.0) * (5.0 / 1024.0);
   return 7.0 + ((neutralVoltage - voltage) * phSlope) + phOffset;
 }
 
 float readTurbidityVoltage() {
-  analogRead(turbidityPin);                // flush ADC multiplexer
-  delay(5);
+  analogRead(turbidityPin);                // discard first conversion after channel switch
+  delay(2);
 
-  int samples[11];
-  for (int i = 0; i < 11; i++) {
+  int samples[10];
+  for (int i = 0; i < 10; i++) {
     samples[i] = analogRead(turbidityPin);
-    delay(2);
+    delay(10);                             // ~10 ms apart per Section 2.5
   }
 
-  for (int i = 0; i < 10; i++) {
-    for (int j = i + 1; j < 11; j++) {
+  // Sort samples to reject outliers
+  for (int i = 0; i < 9; i++) {
+    for (int j = i + 1; j < 10; j++) {
       if (samples[i] > samples[j]) {
         int temp = samples[i];
         samples[i] = samples[j];
@@ -125,18 +128,21 @@ float readTurbidityVoltage() {
     }
   }
 
+  // Average middle 6 readings
   unsigned long midSum = 0;
-  for (int i = 3; i < 8; i++) {
+  for (int i = 2; i < 8; i++) {
     midSum += samples[i];
   }
 
-  return (midSum / 5.0) * (5.0 / 1024.0);
+  return ((float)midSum / 6.0) * (5.0 / 1024.0);
 }
 
 float voltageToNTU(float v) {
-  if (v <= clearWaterVoltage) return 0.0;
-  if (v >= turbidCeilingVoltage) return 3000.0;
-  return ((v - clearWaterVoltage) / (turbidCeilingVoltage - clearWaterVoltage)) * 3000.0;
+  // Relative NTU scale calibrated from Section 2.4 reference samples:
+  // >= clearWaterVoltage -> 0.0 NTU | <= turbidCeilingVoltage -> 10.0 NTU
+  if (v >= clearWaterVoltage) return 0.0;
+  if (v <= turbidCeilingVoltage) return 10.0;
+  return ((clearWaterVoltage - v) / (clearWaterVoltage - turbidCeilingVoltage)) * 10.0;
 }
 
 // ==========================================
@@ -165,16 +171,16 @@ unsigned long secs(unsigned long ms) {
 // ==========================================
 void loop() {
   float phValue = readPhValue();
-  float turbVoltage = readTurbidityVoltage();   // display only
+  float turbVoltage = readTurbidityVoltage();
   float ntu = voltageToNTU(turbVoltage);
 
-  // Water quality from turbidity (display only)
+  // Water quality classification matching Table 2.2.3
   const char *quality;
-  if (ntu <= GOOD_MAX_NTU)      quality = "GOOD";
-  else if (ntu <= FAIR_MAX_NTU) quality = "FAIR";
-  else                          quality = "BAD";
+  if (ntu < GOOD_MAX_NTU)       quality = "OK";
+  else if (ntu < FAIR_MAX_NTU)  quality = "cloudy water";
+  else                          quality = "check water";
 
-  // --- pH valves ---
+  // --- Closed-loop pH valves (V1 & V2) ---
   if (phValue > 8.0) {
     digitalWrite(phDownPin, HIGH);
     digitalWrite(phUpPin, LOW);
@@ -186,8 +192,8 @@ void loop() {
     digitalWrite(phUpPin, LOW);
   }
 
-  // --- Valve timing (pin 10 and pin 11) ---
-  unsigned long t = (millis() - cycleStart) % CYCLE;   // time inside the cycle
+  // --- Open-loop nutrient valve timing (V3 on pin 10, V4 on pin 11) ---
+  unsigned long t = (millis() - cycleStart) % CYCLE;
 
   bool vA = (t < VALVE_A_ON);
   bool vB = (t >= B_START) && (t < B_END);
@@ -195,17 +201,16 @@ void loop() {
   digitalWrite(valveAPin, vA ? HIGH : LOW);
   digitalWrite(valveBPin, vB ? HIGH : LOW);
 
-  // Time left until each valve changes state
   unsigned long aLeft, bLeft;
-  if (vA) aLeft = VALVE_A_ON - t;              // time until it closes
-  else    aLeft = CYCLE - t;                   // time until it opens
+  if (vA) aLeft = VALVE_A_ON - t;
+  else    aLeft = CYCLE - t;
 
-  if (vB)             bLeft = B_END - t;       // time until it closes
-  else if (t < B_START) bLeft = B_START - t;   // time until it opens
-  else                bLeft = CYCLE - t + B_START;
+  if (vB)               bLeft = B_END - t;
+  else if (t < B_START) bLeft = B_START - t;
+  else                  bLeft = CYCLE - t + B_START;
 
   // --- LCD (three pages, switching every 3 seconds) ---
-  char l0[24], l1[24], b1[10], b2[10];
+  char l0[24], l1[24], b1[10], b2[10], b3[10];
   int page = (millis() / PAGE_MS) % 3;
 
   if (page == 0) {
@@ -215,8 +220,9 @@ void loop() {
     else if (phValue < 6.0) snprintf(l0, sizeof(l0), "pH:%s [pH UP]", b1);
     else                    snprintf(l0, sizeof(l0), "pH:%s [OK]", b1);
 
-    dtostrf(turbVoltage, 4, 2, b2);
-    snprintf(l1, sizeof(l1), "Tb:%dNTU %sV", (int)ntu, b2);
+    dtostrf(ntu, 3, 1, b2);
+    dtostrf(turbVoltage, 4, 2, b3);
+    snprintf(l1, sizeof(l1), "Tb:%sNTU %sV", b2, b3);
   } else if (page == 1) {
     // Page 2: valve timers
     if (vA) snprintf(l0, sizeof(l0), "V10 closes %lus", secs(aLeft));
@@ -225,9 +231,10 @@ void loop() {
     if (vB) snprintf(l1, sizeof(l1), "V11 closes %lus", secs(bLeft));
     else    snprintf(l1, sizeof(l1), "V11 opens %lus", secs(bLeft));
   } else {
-    // Page 3: water quality from turbidity
-    snprintf(l0, sizeof(l0), "Turb:%d NTU", (int)ntu);
-    snprintf(l1, sizeof(l1), "Quality: %s", quality);
+    // Page 3: water quality status (Table 2.2.3)
+    dtostrf(ntu, 3, 1, b2);
+    snprintf(l0, sizeof(l0), "Turb: %s NTU", b2);
+    snprintf(l1, sizeof(l1), "%s", quality);
   }
   showLine(0, l0);
   showLine(1, l1);
@@ -238,7 +245,7 @@ void loop() {
   Serial.print(" | Turb: ");
   Serial.print(turbVoltage, 2);
   Serial.print("V (");
-  Serial.print((int)ntu);
+  Serial.print(ntu, 1);
   Serial.print(" NTU, ");
   Serial.print(quality);
   Serial.print(") | V10: ");
